@@ -47,7 +47,11 @@ async function run () {
     app.post('/api/jobs', (req, res) => {
       // Handle job creation logic here
       const job = req.body
-      const result = jobCollections.insertOne(job)
+      const newjob = {
+        ...job,
+        createdAt: new Date()
+      }
+      const result = jobCollections.insertOne(newjob)
       res.send(result)
     })
 
@@ -64,7 +68,11 @@ async function run () {
 
     app.post('/api/companies', (req, res) => {
       const company = req.body
-      const result = companyCollections.insertOne(company)
+      const newcompany = {
+        ...company,
+        createdAt: new Date()
+      }
+      const result = companyCollections.insertOne(newcompany)
       res.send(result)
     })
 
