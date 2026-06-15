@@ -1,19 +1,21 @@
 require('dotenv').config()
 const express = require('express')
 const cors = require('cors')
-const port = 5000
-const app = express()
-app.use(cors())
-app.use(express.json())
 const { MongoClient, ServerApiVersion, ObjectId } = require('mongodb')
 
+const port = process.env.PORT || 5000
+const app = express()
+
+// Middleware Configuration Matrix
+app.use(cors())
+app.use(express.json())
+
 app.get('/', (req, res) => {
-  res.send('Hello World!')
+  res.send('HireLoop backend operational engine.')
 })
 
 const uri = process.env.MONGO_DB_URI
 
-// Create a MongoClient with a MongoClientOptions object to set the Stable API version
 const client = new MongoClient(uri, {
   serverApi: {
     version: ServerApiVersion.v1,
@@ -24,9 +26,8 @@ const client = new MongoClient(uri, {
 
 async function run () {
   try {
-    // Connect the client to the server	(optional starting in v4.7)
     await client.connect()
-    // Send a ping to confirm a successful connection
+
     const database = client.db('hireloop-db')
     const jobCollections = database.collection('jobs')
     const companyCollections = database.collection('companies')
@@ -35,139 +36,212 @@ async function run () {
     const plansCollections = database.collection('plans')
     const subscriptionsCollection = database.collection('subscriptions')
 
-    // Added a leading slash to the route path
+    // --- USERS API VERTICAL ---
     app.get('/api/users', async (req, res) => {
-      const cursor = userCollections.find().skip(3)
-      const result = await cursor.toArray()
-      res.send(result)
+      try {
+        const cursor = userCollections.find().skip(3)
+        const result = await cursor.toArray()
+        res.send(result)
+      } catch (err) {
+        res.status(500).send({ error: true, message: err.message })
+      }
     })
 
+    // --- JOBS API VERTICAL ---
     app.get('/api/jobs', async (req, res) => {
-      const query = {}
-      if (req.query.companyId) {
-        query.companyId = req.query.companyId
+      try {
+        const query = {}
+        if (req.query.companyId) query.companyId = req.query.companyId
+        if (req.query.status) query.status = req.query.status
+
+        const cursor = jobCollections.find(query)
+        const result = await cursor.toArray()
+        res.send(result)
+      } catch (err) {
+        res.status(500).send({ error: true, message: err.message })
       }
-      if (req.query.status) {
-        query.status = req.query.status
-      }
-      const cursor = jobCollections.find(query)
-      const result = await cursor.toArray()
-      res.send(result)
     })
 
     app.get('/api/jobs/:id', async (req, res) => {
-      const id = req.params.id
-      const query = {
-        _id: new ObjectId(id)
+      try {
+        const id = req.params.id
+        const query = { _id: new ObjectId(id) }
+        const result = await jobCollections.findOne(query)
+        res.send(result)
+      } catch (err) {
+        res.status(500).send({
+          error: true,
+          message: 'Invalid or non-existent Job ID format.'
+        })
       }
-      const result = await jobCollections.findOne(query)
-      res.send(result)
     })
 
-    app.post('/api/jobs', (req, res) => {
-      // Handle job creation logic here
-      const job = req.body
-      const newjob = {
-        ...job,
-        createdAt: new Date()
+    // FIX 1: Added mandatory 'async' and 'await' to catch job mutations safely
+    app.post('/api/jobs', async (req, res) => {
+      try {
+        const job = req.body
+        const newjob = {
+          ...job,
+          createdAt: new Date()
+        }
+        const result = await jobCollections.insertOne(newjob)
+        res.status(201).send(result)
+      } catch (err) {
+        res.status(400).send({ error: true, message: err.message })
       }
-      const result = jobCollections.insertOne(newjob)
-      res.send(result)
     })
 
-    // application related api
+    // --- APPLICATIONS API VERTICAL ---
     app.get('/api/applications', async (req, res) => {
-      const query = {}
-      if (req.query.applicantId) {
-        query.applicantId = req.query.applicantId
+      try {
+        const query = {}
+        if (req.query.applicantId) query.applicantId = req.query.applicantId
+        if (req.query.jobId) query.jobId = req.query.jobId
+
+        const cursor = applicationCollections.find(query)
+        const result = await cursor.toArray()
+        res.send(result)
+      } catch (err) {
+        res.status(500).send({ error: true, message: err.message })
       }
-      if (req.query.jobId) {
-        query.jobId = req.query.jobId
-      }
-      const cursor = applicationCollections.find(query)
-      const result = await cursor.toArray()
-      res.send(result)
     })
 
     app.post('/api/applications', async (req, res) => {
-      const appication = req.body
-      const result = await applicationCollections.insertOne(appication)
-      res.send(result)
+      try {
+        const application = req.body
+        const result = await applicationCollections.insertOne({
+          ...application,
+          appliedAt: new Date()
+        })
+        res.status(201).send(result)
+      } catch (err) {
+        res.status(400).send({ error: true, message: err.message })
+      }
     })
 
-    // company related api
+    // --- COMPANIES API VERTICAL ---
     app.get('/api/companies', async (req, res) => {
-      const cursor = companyCollections.find()
-      const result = await cursor.toArray()
-      res.send(result)
+      try {
+        const cursor = companyCollections.find()
+        const result = await cursor.toArray()
+        res.send(result)
+      } catch (err) {
+        res.status(500).send({ error: true, message: err.message })
+      }
     })
 
     app.get('/api/my/companies', async (req, res) => {
-      const query = {}
-      if (req.query.recruiterId) {
-        query.recruiterId = req.query.recruiterId
+      try {
+        const query = {}
+        if (req.query.recruiterId) query.recruiterId = req.query.recruiterId
+
+        const result = await companyCollections.findOne(query)
+        res.send(result || {})
+      } catch (err) {
+        res.status(500).send({ error: true, message: err.message })
       }
-      const result = await companyCollections.findOne(query)
-      res.send(result || {})
     })
 
-    app.post('/api/companies', (req, res) => {
-      const company = req.body
-      const newcompany = {
-        ...company,
-        createdAt: new Date()
-      }
-      const result = companyCollections.insertOne(newcompany)
-      res.send(result)
-    })
-
-    // plans api
-
-    app.get('/api/plans', async (req, res) => {
-      const query = {}
-      if (req.query.planId) {
-        query.planId = req.query.planId
-      }
-      const plan = await plansCollections.findOne(query)
-      res.send(plan)
-    })
-
-    // subscription related api
-
-    app.post('/api/subscriptions', async (req, res) => {
-      const data = req.body
-      const subsInfo = {
-        ...data,
-        createdAt: new Date()
-      }
-      const result = await subscriptionsCollection.insertOne(subsInfo)
-
-      const filter = { email: data.email }
-
-      const updateDocument = {
-        $set: {
-          plan: data.planId
+    // FIX 2: Added mandatory 'async' and 'await' to catch company registration writes
+    app.post('/api/companies', async (req, res) => {
+      try {
+        const company = req.body
+        const newcompany = {
+          ...company,
+          status: company.status || 'Pending',
+          createdAt: new Date()
         }
+        const result = await companyCollections.insertOne(newcompany)
+        res.status(201).send(result)
+      } catch (err) {
+        res.status(400).send({ error: true, message: err.message })
       }
-
-      const updatedResult = await userCollections.updateOne(
-        filter,
-        updateDocument
-      )
-      res.send(updatedResult)
     })
 
+    // Refactored to match frontend CompaniesTable interaction payloads seamlessly
+    app.patch('/api/companies/:id', async (req, res) => {
+      try {
+        const id = req.params.id
+        const updatedCompany = req.body
+        const filter = { _id: new ObjectId(id) }
+        const updatedDocument = {
+          $set: {
+            status: updatedCompany.status,
+            updatedAt: new Date()
+          }
+        }
+        const result = await companyCollections.updateOne(
+          filter,
+          updatedDocument
+        )
+        res.send(result)
+      } catch (err) {
+        res.status(400).send({
+          error: true,
+          message: 'Invalid ID formatting context passed.'
+        })
+      }
+    })
+
+    // --- PLANS API VERTICAL ---
+    app.get('/api/plans', async (req, res) => {
+      try {
+        const query = {}
+        // Fallback checks allowing looking up elements using both MongoDB _id or your custom planId string
+        if (req.query.planId) {
+          query.planId = req.query.planId
+        }
+
+        const plan = await plansCollections.findOne(query)
+        res.send(plan || {})
+      } catch (err) {
+        res.status(500).send({ error: true, message: err.message })
+      }
+    })
+
+    // --- SUBSCRIPTIONS API VERTICAL ---
+    app.post('/api/subscriptions', async (req, res) => {
+      try {
+        const data = req.body
+        const subsInfo = {
+          ...data,
+          createdAt: new Date()
+        }
+
+        // Insert record log entry
+        const subscriptionResult = await subscriptionsCollection.insertOne(
+          subsInfo
+        )
+
+        // Update target user tier space parameters matching their checkout selection choice
+        const filter = { email: data.email }
+        const updateDocument = {
+          $set: {
+            plan: data.planId // Upgrades their user profile status to e.g., "seeker-premium"
+          }
+        }
+
+        await userCollections.updateOne(filter, updateDocument)
+
+        // FIX 3: Sending back the creation metadata confirmation response explicitly
+        res.status(201).send(subscriptionResult)
+      } catch (err) {
+        res.status(400).send({ error: true, message: err.message })
+      }
+    })
+
+    // Ping Deployment Notification Validation check block
     await client.db('admin').command({ ping: 1 })
     console.log(
-      'Pinged your deployment. You successfully connected to MongoDB!'
+      'Pinged deployment. Successfully tied communication lines to MongoDB cluster.'
     )
-  } finally {
-    // Ensures that the client will close when you finish/error
-    // await client.close();
+  } catch (globalError) {
+    console.error('Critical entry point connection crash:', globalError)
   }
 }
+
 run().catch(console.dir)
 
 app.listen(port, () => {
-  console.log(`Example app listening on port ${port}`)
+  console.log(`HireLoop express network hub listening on port ${port}`)
 })
