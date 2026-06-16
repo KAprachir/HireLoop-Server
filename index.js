@@ -35,6 +35,54 @@ async function run () {
     const applicationCollections = database.collection('applications')
     const plansCollections = database.collection('plans')
     const subscriptionsCollection = database.collection('subscriptions')
+    const sessionCollection = database.collection('session')
+
+    //verification related
+    const verifyToken = async (req, res, next) => {
+      console.log('headers', req.headers)
+      const authHeader = req.headers?.authorization
+      if (!authHeader) {
+        return res.status(401).send({ message: 'unauthorized access' })
+      }
+      const token = authHeader.split(' ')[1]
+
+      if (!token) {
+        return res.status(401).send({ message: 'unauthorized access' })
+      }
+
+      const query = { token: token }
+      const session = await sessionCollection.findOne(query)
+      console.log(session)
+      const userId = session.userId
+
+      const userQuery = {
+        _id: userId
+      }
+
+      const user = await userCollections.findOne(userQuery)
+      req.user = user
+      next()
+    }
+
+    const verfySeeker = async (req, res, next) => {
+      if (req.user?.role !== 'seeker') {
+        return res.status(403).send({ message: 'forbidden access' })
+      }
+      next()
+    }
+
+    const verifyAdmin = async (req, res, next) => {
+      if (req.user?.role !== 'admin') {
+        return res.status(403).send({ message: 'forbidden access' })
+      }
+      next()
+    }
+    const verifRecruiter = async (req, res, next) => {
+      if (req.user?.role !== 'recruiter') {
+        return res.status(403).send({ message: 'forbidden access' })
+      }
+      next()
+    }
 
     // --- USERS API VERTICAL ---
     app.get('/api/users', async (req, res) => {
@@ -92,10 +140,17 @@ async function run () {
     })
 
     // --- APPLICATIONS API VERTICAL ---
-    app.get('/api/applications', async (req, res) => {
+    app.get('/api/applications', verifyToken, verfySeeker, async (req, res) => {
       try {
         const query = {}
-        if (req.query.applicantId) query.applicantId = req.query.applicantId
+        if (req.query.applicantId) {
+          query.applicantId = req.query.applicantId
+          console.log(req.user, req.query.applicantId)
+          if (req.user._id.toString()) {
+            return res.status(403).send({ message: 'forbidden access' })
+          }
+        }
+
         if (req.query.jobId) query.jobId = req.query.jobId
 
         const cursor = applicationCollections.find(query)
@@ -120,7 +175,7 @@ async function run () {
     })
 
     // --- COMPANIES API VERTICAL ---
-    app.get('/api/companies', async (req, res) => {
+    app.get('/api/companies', verifyToken, async (req, res) => {
       try {
         const cursor = companyCollections.find()
         const result = await cursor.toArray()
@@ -159,29 +214,34 @@ async function run () {
     })
 
     // Refactored to match frontend CompaniesTable interaction payloads seamlessly
-    app.patch('/api/companies/:id', async (req, res) => {
-      try {
-        const id = req.params.id
-        const updatedCompany = req.body
-        const filter = { _id: new ObjectId(id) }
-        const updatedDocument = {
-          $set: {
-            status: updatedCompany.status,
-            updatedAt: new Date()
+    app.patch(
+      '/api/companies/:id',
+      verifyToken,
+      verifyAdmin,
+      async (req, res) => {
+        try {
+          const id = req.params.id
+          const updatedCompany = req.body
+          const filter = { _id: new ObjectId(id) }
+          const updatedDocument = {
+            $set: {
+              status: updatedCompany.status,
+              updatedAt: new Date()
+            }
           }
+          const result = await companyCollections.updateOne(
+            filter,
+            updatedDocument
+          )
+          res.send(result)
+        } catch (err) {
+          res.status(400).send({
+            error: true,
+            message: 'Invalid ID formatting context passed.'
+          })
         }
-        const result = await companyCollections.updateOne(
-          filter,
-          updatedDocument
-        )
-        res.send(result)
-      } catch (err) {
-        res.status(400).send({
-          error: true,
-          message: 'Invalid ID formatting context passed.'
-        })
       }
-    })
+    )
 
     // --- PLANS API VERTICAL ---
     app.get('/api/plans', async (req, res) => {
