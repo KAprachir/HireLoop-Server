@@ -37,57 +37,79 @@ async function run () {
     const subscriptionsCollection = database.collection('subscriptions')
     const sessionCollection = database.collection('session')
 
-    //verification related
+    // --- MIDDLEWARE SYSTEM ENGINE ---
+
     const verifyToken = async (req, res, next) => {
-      console.log('headers', req.headers)
-      const authHeader = req.headers?.authorization
-      if (!authHeader) {
-        return res.status(401).send({ message: 'unauthorized access' })
+      try {
+        const authHeader = req.headers?.authorization
+        if (!authHeader || !authHeader.startsWith('Bearer ')) {
+          return res
+            .status(401)
+            .send({ message: 'Unauthorized access: Missing token payload.' })
+        }
+
+        const token = authHeader.split(' ')[1]
+        const session = await sessionCollection.findOne({ token: token })
+
+        if (!session) {
+          return res.status(401).send({
+            message: 'Unauthorized access: Invalid or expired session profile.'
+          })
+        }
+
+        // FIX 1: Explicitly convert session string references back into MongoDB Native ObjectIds
+        const userQuery = { _id: new ObjectId(session.userId) }
+        const user = await userCollections.findOne(userQuery)
+
+        if (!user) {
+          return res.status(401).send({
+            message: 'Unauthorized access: User workspace assignment not found.'
+          })
+        }
+
+        req.user = user
+        next()
+      } catch (err) {
+        console.error('Token structural verification failed:', err)
+        return res
+          .status(401)
+          .send({ message: 'Unauthorized access processing transaction.' })
       }
-      const token = authHeader.split(' ')[1]
-
-      if (!token) {
-        return res.status(401).send({ message: 'unauthorized access' })
-      }
-
-      const query = { token: token }
-      const session = await sessionCollection.findOne(query)
-      console.log(session)
-      const userId = session.userId
-
-      const userQuery = {
-        _id: userId
-      }
-
-      const user = await userCollections.findOne(userQuery)
-      req.user = user
-      next()
     }
 
     const verfySeeker = async (req, res, next) => {
-      if (req.user?.role !== 'seeker') {
-        return res.status(403).send({ message: 'forbidden access' })
+      if (!req.user || req.user.role !== 'seeker') {
+        return res.status(403).send({
+          message: 'Forbidden access: Seeker permission layer required.'
+        })
       }
       next()
     }
 
     const verifyAdmin = async (req, res, next) => {
-      if (req.user?.role !== 'admin') {
-        return res.status(403).send({ message: 'forbidden access' })
+      if (!req.user || req.user.role !== 'admin') {
+        return res.status(403).send({
+          message: 'Forbidden access: Admin permission layer required.'
+        })
       }
       next()
     }
+
     const verifRecruiter = async (req, res, next) => {
-      if (req.user?.role !== 'recruiter') {
-        return res.status(403).send({ message: 'forbidden access' })
+      if (!req.user || req.user.role !== 'recruiter') {
+        return res.status(403).send({
+          message: 'Forbidden access: Recruiter permission layer required.'
+        })
       }
       next()
     }
 
     // --- USERS API VERTICAL ---
-    app.get('/api/users', async (req, res) => {
+
+    // Protected endpoint ensuring only platform administrators can query user rosters
+    app.get('/api/users', verifyToken, verifyAdmin, async (req, res) => {
       try {
-        const cursor = userCollections.find().skip(3)
+        const cursor = userCollections.find()
         const result = await cursor.toArray()
         res.send(result)
       } catch (err) {
@@ -95,16 +117,75 @@ async function run () {
       }
     })
 
+    app.patch('/api/users/:id', verifyToken, verifyAdmin, async (req, res) => {
+      try {
+        const id = req.params.id
+        const updateData = req.body
+        const filter = { _id: new ObjectId(id) }
+
+        const updateDoc = { $set: {} }
+        if (updateData.role) updateDoc.$set.role = updateData.role
+        if (updateData.status) updateDoc.$set.status = updateData.status
+        updateDoc.$set.updatedAt = new Date()
+
+        const result = await userCollections.updateOne(filter, updateDoc)
+        res.send(result)
+      } catch (err) {
+        res.status(400).send({
+          error: true,
+          message: 'Invalid user structural query parameters.'
+        })
+      }
+    })
+
     // --- JOBS API VERTICAL ---
     app.get('/api/jobs', async (req, res) => {
+      console.log('server side q', req.query)
       try {
         const query = {}
+
+        // Job filter related query
+        if (req.query.search) {
+          query.$or = [
+            { jobTitle: { $regex: req.query.search, $options: 'i' } },
+            { companyName: { $regex: req.query.search, $options: 'i' } }
+          ]
+        }
+        if (req.query.jobType && req.query.jobType !== 'all') {
+          query.jobType = req.query.jobType
+        }
+        if (req.query.jobCategory && req.query.jobCategory !== 'all') {
+          query.jobCategory = req.query.jobCategory
+        }
+        if (req.query.isRemote) {
+          query.isRemote =
+            req.query.isRemote === 'true' || req.query.isRemote === true
+        }
+
         if (req.query.companyId) query.companyId = req.query.companyId
         if (req.query.status) query.status = req.query.status
 
-        const cursor = jobCollections.find(query)
-        const result = await cursor.toArray()
-        res.send(result)
+        // Get total count matching this specific query before skipping/limiting
+        const totalJobs = await jobCollections.countDocuments(query)
+
+        // Pagination configuration
+        const page = parseInt(req.query.page) || 1
+        const perPage = parseInt(req.query.perPage) || 12
+
+        // FIXED: Parentheses added to secure the mathematical order of operations
+        const skipItems = (page - 1) * perPage
+
+        const cursor = jobCollections.find(query).skip(skipItems).limit(perPage)
+
+        const jobs = await cursor.toArray()
+
+        // FIXED: Return an object containing pagination metadata alongside rows
+        res.send({
+          jobs,
+          totalJobs,
+          totalPages: Math.ceil(totalJobs / perPage),
+          currentPage: page
+        })
       } catch (err) {
         res.status(500).send({ error: true, message: err.message })
       }
@@ -124,8 +205,7 @@ async function run () {
       }
     })
 
-    // FIX 1: Added mandatory 'async' and 'await' to catch job mutations safely
-    app.post('/api/jobs', async (req, res) => {
+    app.post('/api/jobs', verifyToken, verifRecruiter, async (req, res) => {
       try {
         const job = req.body
         const newjob = {
@@ -140,15 +220,22 @@ async function run () {
     })
 
     // --- APPLICATIONS API VERTICAL ---
-    app.get('/api/applications', verifyToken, verfySeeker, async (req, res) => {
+    app.get('/api/applications', verifyToken, async (req, res) => {
       try {
         const query = {}
+
+        // FIX 2: Corrected conditional check to block cross-profile data leakage safely
         if (req.query.applicantId) {
-          query.applicantId = req.query.applicantId
-          console.log(req.user, req.query.applicantId)
-          if (req.user._id.toString()) {
-            return res.status(403).send({ message: 'forbidden access' })
+          if (
+            req.user._id.toString() !== req.query.applicantId &&
+            req.user.role !== 'admin'
+          ) {
+            return res.status(403).send({
+              message:
+                'Forbidden access: Unauthorized profile data lookup request.'
+            })
           }
+          query.applicantId = req.query.applicantId
         }
 
         if (req.query.jobId) query.jobId = req.query.jobId
@@ -161,21 +248,26 @@ async function run () {
       }
     })
 
-    app.post('/api/applications', async (req, res) => {
-      try {
-        const application = req.body
-        const result = await applicationCollections.insertOne({
-          ...application,
-          appliedAt: new Date()
-        })
-        res.status(201).send(result)
-      } catch (err) {
-        res.status(400).send({ error: true, message: err.message })
+    app.post(
+      '/api/applications',
+      verifyToken,
+      verfySeeker,
+      async (req, res) => {
+        try {
+          const application = req.body
+          const result = await applicationCollections.insertOne({
+            ...application,
+            appliedAt: new Date()
+          })
+          res.status(201).send(result)
+        } catch (err) {
+          res.status(400).send({ error: true, message: err.message })
+        }
       }
-    })
+    )
 
     // --- COMPANIES API VERTICAL ---
-    app.get('/api/companies', verifyToken, async (req, res) => {
+    app.get('/api/companies', verifyToken, verifyAdmin, async (req, res) => {
       try {
         const cursor = companyCollections.find()
         const result = await cursor.toArray()
@@ -185,10 +277,19 @@ async function run () {
       }
     })
 
-    app.get('/api/my/companies', async (req, res) => {
+    app.get('/api/my/companies', verifyToken, async (req, res) => {
       try {
         const query = {}
-        if (req.query.recruiterId) query.recruiterId = req.query.recruiterId
+        if (req.query.recruiterId) {
+          // Safeguard: Ensure recruiters can only access their own company context bounds
+          if (
+            req.user._id.toString() !== req.query.recruiterId &&
+            req.user.role !== 'admin'
+          ) {
+            return res.status(403).send({ message: 'Forbidden access.' })
+          }
+          query.recruiterId = req.query.recruiterId
+        }
 
         const result = await companyCollections.findOne(query)
         res.send(result || {})
@@ -197,23 +298,26 @@ async function run () {
       }
     })
 
-    // FIX 2: Added mandatory 'async' and 'await' to catch company registration writes
-    app.post('/api/companies', async (req, res) => {
-      try {
-        const company = req.body
-        const newcompany = {
-          ...company,
-          status: company.status || 'Pending',
-          createdAt: new Date()
+    app.post(
+      '/api/companies',
+      verifyToken,
+      verifRecruiter,
+      async (req, res) => {
+        try {
+          const company = req.body
+          const newcompany = {
+            ...company,
+            status: company.status || 'Pending',
+            createdAt: new Date()
+          }
+          const result = await companyCollections.insertOne(newcompany)
+          res.status(201).send(result)
+        } catch (err) {
+          res.status(400).send({ error: true, message: err.message })
         }
-        const result = await companyCollections.insertOne(newcompany)
-        res.status(201).send(result)
-      } catch (err) {
-        res.status(400).send({ error: true, message: err.message })
       }
-    })
+    )
 
-    // Refactored to match frontend CompaniesTable interaction payloads seamlessly
     app.patch(
       '/api/companies/:id',
       verifyToken,
@@ -247,7 +351,6 @@ async function run () {
     app.get('/api/plans', async (req, res) => {
       try {
         const query = {}
-        // Fallback checks allowing looking up elements using both MongoDB _id or your custom planId string
         if (req.query.planId) {
           query.planId = req.query.planId
         }
@@ -260,7 +363,7 @@ async function run () {
     })
 
     // --- SUBSCRIPTIONS API VERTICAL ---
-    app.post('/api/subscriptions', async (req, res) => {
+    app.post('/api/subscriptions', verifyToken, async (req, res) => {
       try {
         const data = req.body
         const subsInfo = {
@@ -268,22 +371,18 @@ async function run () {
           createdAt: new Date()
         }
 
-        // Insert record log entry
         const subscriptionResult = await subscriptionsCollection.insertOne(
           subsInfo
         )
 
-        // Update target user tier space parameters matching their checkout selection choice
         const filter = { email: data.email }
         const updateDocument = {
           $set: {
-            plan: data.planId // Upgrades their user profile status to e.g., "seeker-premium"
+            plan: data.planId
           }
         }
 
         await userCollections.updateOne(filter, updateDocument)
-
-        // FIX 3: Sending back the creation metadata confirmation response explicitly
         res.status(201).send(subscriptionResult)
       } catch (err) {
         res.status(400).send({ error: true, message: err.message })
