@@ -29,8 +29,9 @@ const client = new MongoClient(uri, {
 //     await client.connect()
 
 client
-  .connect(() => {
-    console.log('conning to MongoDb')
+  .connect()
+  .then(() => {
+    console.log('Connected to MongoDB')
   })
   .catch(console.dir)
 
